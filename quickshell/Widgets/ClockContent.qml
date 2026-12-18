@@ -1,9 +1,12 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell
 import qs.Common
 import qs.Services
 import qs.DCommon.Widgets
 import "../Common/TimezoneData.js" as TimezoneData
+import qs.DCommon.Common as DCommon
 
 Item {
     id: root
@@ -21,6 +24,8 @@ Item {
     property color textColor: Theme.surfaceText
     property color dateColor: textColor
     property color separatorColor: Theme.outlineButton
+    property color outlineColor: Theme.hostSurface
+    property real outlineWidth: Theme.clockOutlineWidth
     property var locale: I18n.locale()
     property date date: systemClock.date
 
@@ -32,7 +37,8 @@ Item {
             "amText": locale?.amText ?? "AM",
             "pmText": locale?.pmText ?? "PM"
         })
-    readonly property string timeText: date.toLocaleTimeString(locale, SettingsData.getEffectiveTimeFormat())
+    readonly property bool bubble: displayMode === "bubble"
+    readonly property string timeText: date.toLocaleTimeString(locale, bubble ? SettingsData.getEffectiveTimeFormat().replace(/^h:/, "hh:") : SettingsData.getEffectiveTimeFormat())
     readonly property string timezoneText: showTimezone ? timeZoneText() : ""
     readonly property string secondaryTimeText: showSecondary ? TimezoneData.formatTimeAtOffset(date, secondaryOffsetMins, _timeFormatOptions) : ""
     readonly property string dateText: date.toLocaleDateString(locale, SettingsData.getEffectiveDateFormat())
@@ -41,7 +47,7 @@ Item {
     readonly property var dateLines: vertical ? stackedDate() : [dateText]
     readonly property bool showTime: displayMode !== "date"
     readonly property bool showSecondary: showTime && showSecondaryTime
-    readonly property bool showDate: displayMode !== "time"
+    readonly property bool showDate: displayMode !== "time" && !bubble
     readonly property bool showSlot2: showTime && (showSecondary || showDate)
     readonly property bool showSlot3: showTime && showSecondary && showDate
 
@@ -89,7 +95,11 @@ Item {
 
                 required property int index
                 readonly property string text: stack.lines[index] ?? ""
-                readonly property var cells: root.vertical ? (text.match(/\d|\D+/g) || []) : [text]
+                readonly property var cells: root.vertical || root.bubble ? (text.match(/\d|\D+/g) || []) : [text]
+
+                function isDigit(i) {
+                    return /^\d$/.test(cells[i] ?? "");
+                }
 
                 anchors.horizontalCenter: parent.horizontalCenter
                 LayoutMirroring.enabled: false
@@ -97,11 +107,47 @@ Item {
                 Repeater {
                     model: line.cells.length
 
-                    NumericText {
+                    Item {
+                        id: cell
+
                         required property int index
-                        text: line.cells[index] ?? ""
-                        color: stack.color
-                        font.pixelSize: root.fontSize
+                        readonly property bool pairStart: root.bubble && line.isDigit(index) && line.isDigit(index + 1)
+                        readonly property bool pairEnd: root.bubble && line.isDigit(index) && line.isDigit(index - 1)
+
+                        width: glyph.width - (pairStart ? Theme.spacingS : 0)
+                        height: glyph.height
+
+                        NumericText {
+                            id: glyph
+
+                            text: line.cells[cell.index] ?? ""
+                            y: root.bubble && text === ":" ? colonAlign.offset : 0
+                            color: cell.pairEnd ? Theme.primary : stack.color
+                            fontToken: root.bubble ? DCommon.Fonts.titanOne : "ui"
+                            font.pixelSize: root.fontSize
+
+                            Repeater {
+                                // Only the digit drawn over its pair partner needs the outline to stay readable
+                                model: cell.pairEnd && root.outlineWidth > 0 ? 8 : 0
+
+                                StyledText {
+                                    required property int index
+
+                                    x: Math.cos(index * Math.PI / 4) * root.outlineWidth
+                                    y: Math.sin(index * Math.PI / 4) * root.outlineWidth
+                                    z: -1
+                                    width: glyph.width
+                                    height: glyph.height
+                                    text: glyph.text
+                                    font: glyph.font
+                                    color: root.outlineColor
+                                    renderType: glyph.renderType
+                                    renderTypeQuality: glyph.renderTypeQuality
+                                    horizontalAlignment: glyph.horizontalAlignment
+                                    wrapMode: Text.NoWrap
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -212,6 +258,33 @@ Item {
         StackedLines {
             lines: root.dateLines
             color: root.dateColor
+        }
+    }
+
+    // Titan One sits its colon on the baseline; center it on the digits instead
+    Loader {
+        id: colonAlign
+
+        readonly property real offset: item?.offset ?? 0
+
+        active: root.bubble
+        sourceComponent: Item {
+            readonly property real offset: Math.round(digit.tightBoundingRect.y + digit.tightBoundingRect.height / 2 - colon.tightBoundingRect.y - colon.tightBoundingRect.height / 2)
+
+            StyledTextMetrics {
+                id: digit
+
+                text: "0"
+                fontToken: DCommon.Fonts.titanOne
+                font.pixelSize: root.fontSize
+            }
+
+            StyledTextMetrics {
+                id: colon
+
+                text: ":"
+                font: digit.font
+            }
         }
     }
 
